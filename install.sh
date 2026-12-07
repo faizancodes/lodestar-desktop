@@ -15,7 +15,7 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   exit 1
 fi
 
-URL="${LODESTAR_URL:-https://github.com/faizancodes/lodestar/releases/latest/download/Lodestar.zip}"
+URL="${LODESTAR_URL:-https://github.com/faizancodes/lodestar-desktop/releases/latest/download/Lodestar.zip}"
 DEST="${LODESTAR_DIR:-/Applications}"
 [ -w "$DEST" ] || DEST="$HOME/Applications"
 mkdir -p "$DEST"
@@ -41,7 +41,7 @@ echo "Setting up Python and its packages (about 1 GB the first time)…"
 
 echo "Installed $DEST/Lodestar.app"
 if [ -n "$EXPERIMENT" ] && [[ ! "$EXPERIMENT" =~ ^https?:// ]]; then
-  REMOTE="https://raw.githubusercontent.com/faizancodes/lodestar/main/experiments/${EXPERIMENT}.lodestar.json"
+  REMOTE="https://raw.githubusercontent.com/faizancodes/lodestar-desktop/main/experiments/${EXPERIMENT}.lodestar.json"
   if curl -fsI "$REMOTE" >/dev/null 2>&1; then
     EXPERIMENT="$REMOTE"
   fi

@@ -11,7 +11,7 @@ import { openNeuron } from "./Found";
 import { addItems, replaceRecipe } from "./recipe";
 import { PROMPTS, send, setQuestion } from "./refine";
 
-const MARK = markSVG(30, 15);
+const MARK = markSVG(30);
 const IDEAS = ["talk like a pirate", "be extremely cheerful", "answer in rhyme", "cooking"];
 
 // The live steering plan: its stages, how the model read the instruction, the neurons found so far, a check on a

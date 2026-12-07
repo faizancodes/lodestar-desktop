@@ -62,7 +62,9 @@ button, input, textarea, select { font: inherit; color: inherit; }
   overflow: hidden;
 }
 .brand { position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; }
-.brand-mark { display: flex; color: var(--ascii); }
+.brand-mark { position: relative; display: flex; color: var(--ascii); }
+.mark-spin { position: absolute; top: 0; left: 0; pointer-events: none; }
+.mark-spinning > svg { visibility: hidden; }
 .brand h1 { margin: 0; font-size: 21px; line-height: 1.1; font-family: var(--sans); font-weight: 600; letter-spacing: -0.035em; }
 .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
 .eyebrow.light { color: rgba(237, 237, 237, 0.62); }

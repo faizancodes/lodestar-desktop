@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { startSideArt } from "../art/glyphs";
 import { markSVG } from "../art/mark";
+import { spinOnHover } from "../art/mark-spin";
 import { modelName, ram } from "../lib/format";
 import { deleteSaved, jlensLeft, openSaved, setTab, statusLine, stopJlens, toggleModelMenu } from "../shell/engine";
 import { deleteChat, openChat } from "../chat/engine";
 import { openFile, openLink } from "../shell/experiments";
 import { ablActive, useApp, type Tab } from "../store/app";
 import { useChat } from "../store/chat";
-import { Html } from "./Html";
 
-const MARK = markSVG(36, 15);
+const MARK = markSVG(36);
 // drawn rather than typed: a "×" sits on the font's baseline, off the centre of its round button
 const CROSS = <svg viewBox="0 0 10 10" aria-hidden="true"><path d="m2.5 2.5 5 5m0-5-5 5" /></svg>;
 
@@ -151,6 +151,8 @@ function JLensMeter() {
 
 export function Sidebar() {
   const art = useRef<HTMLCanvasElement>(null);
+  const brand = useRef<HTMLDivElement>(null);
+  const mark = useRef<HTMLSpanElement>(null);
   const info = useApp((s) => s.info);
   const steerCount = useApp((s) => s.recipe.items.length);
   const ablOn = useApp(ablActive);
@@ -158,14 +160,15 @@ export function Sidebar() {
   const { cls, msg } = statusLine(info);
 
   useEffect(() => startSideArt(art.current!), []);
+  useEffect(() => spinOnHover(mark.current!, 36, { trigger: brand.current! }), []);
   const home = () => info?.loaded && setTab("home");
 
   return (
     <aside className="side">
       <canvas className="side-art" id="side-art" aria-hidden="true" ref={art} />
-      <div className="brand" id="brand" role="button" tabIndex={0} title="Home" onClick={home}
+      <div className="brand" id="brand" ref={brand} role="button" tabIndex={0} title="Home" onClick={home}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && home()}>
-        <Html className="brand-mark" id="brand-mark" html={MARK} />
+        <span className="brand-mark" id="brand-mark" ref={mark} dangerouslySetInnerHTML={{ __html: MARK }} />
         <h1>Lodestar</h1>
       </div>
       <nav className="tabs" role="tablist">

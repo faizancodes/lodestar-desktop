@@ -6,6 +6,7 @@ import "./demo.css";
 import { startSideArt } from "../../../web/src/art/glyphs";
 import { finishScene, setLayers, setProgress, startScene, stopScene, wake } from "../../../web/src/art/loader";
 import { markSVG } from "../../../web/src/art/mark";
+import { spinOnHover } from "../../../web/src/art/mark-spin";
 import { cleanReply, esc, fmt, lensLabel, nid, showTok } from "../../../web/src/lib/format";
 import { md } from "../../../web/src/lib/markdown";
 import { CFG, gpu, Qwen, type Inspect } from "./qwen";
@@ -40,7 +41,9 @@ const st = {
 
 // ------------------------------------------------------------------ loading
 async function boot() {
-  $("#brand-mark").innerHTML = markSVG(36, 15);
+  const markEl = $("#brand-mark");
+  markEl.innerHTML = markSVG(36);
+  spinOnHover(markEl, 36, { trigger: markEl.closest<HTMLElement>(".brand") ?? markEl });
   startSideArt($<HTMLCanvasElement>("#side-art"));
   startScene($<HTMLCanvasElement>("#start-art"));
   renderStarters();

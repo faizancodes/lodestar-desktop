@@ -1,6 +1,8 @@
 import { startAssembly } from "./assemble";
 import { createDecoder } from "../../web/src/art/decode";
 import { markSVG } from "../../web/src/art/mark";
+import { spinOnHover } from "../../web/src/art/mark-spin";
+import { startCtas } from "./cta";
 import { startFooter } from "./footer";
 import { startLodestar } from "./lodestar";
 import { api, chat, erase, layers, steer } from "./scenes";
@@ -11,7 +13,8 @@ const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 // ---------------------------------------------------------------- the mark
 for (const el of document.querySelectorAll<HTMLElement>("[data-mark]")) {
   const px = +el.dataset.mark!;
-  el.innerHTML = markSVG(px, px < 30 ? 21 : 31);
+  el.innerHTML = markSVG(px);
+  spinOnHover(el, px, { trigger: el.closest<HTMLElement>(".brand") ?? el });
 }
 
 // ---------------------------------------------------------------- hero: falling through sphere after sphere, forever
@@ -24,15 +27,14 @@ function hero() {
   startLodestar($<HTMLCanvasElement>("#hero-art"), {
     at: () => (wide.matches ? [0.7, 0.5] : [0.5, 0.5]),
     boost: () => (boost *= 0.9),
-    depth: (level) => {
-      const layer = 1 + (((level * 7) % 32) + 32) % 32, neuron = 100 + Math.floor(Math.abs(Math.sin(level * 91.7)) * 14000);
+    depth: (cycle, layer) => {
+      const neuron = 100 + Math.floor(Math.abs(Math.sin(cycle * 91.7)) * 14000);
       readout.textContent = `L${layer} · n${neuron}`;
     },
+    signal: (v) => {
+      act.textContent = (v < 0 ? "−" : "+") + Math.abs(v).toFixed(3);
+    },
   });
-  setInterval(() => {
-    const v = Math.sin(performance.now() / 900) * 0.6 + (Math.random() - 0.5) * 0.25;
-    act.textContent = (v < 0 ? "−" : "+") + Math.abs(v).toFixed(3);
-  }, 120);
 
   // the title types in, each letter decoding through the marks
   const title = $("#hero-title"), text = title.textContent!, dec = createDecoder();
@@ -71,7 +73,7 @@ function reveal() {
 
 function get() {
   const model = $("#get-model");
-  startAssembly($<HTMLCanvasElement>("#get-art"), { status: (m) => { model.textContent = m.name; } });
+  startAssembly($<HTMLCanvasElement>("#get-art"), { status: (text) => { model.textContent = text; } });
 }
 
 reveal();
@@ -79,5 +81,6 @@ hero();
 startSequence($("#features"), [erase, layers, steer, chat, api]);
 get();
 copyInstall();
+startCtas(document.querySelectorAll<HTMLElement>(".btn.go"));
 startFooter($<HTMLCanvasElement>("#foot-art"));
 

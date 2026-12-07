@@ -1,188 +1,223 @@
-import { drawMarks, type Put } from "../../web/src/art/glyphs";
-import { compassStar } from "../../web/src/art/mark";
+import { animate, clamp, Field, hash, INK, roseStamp, TAU, turn, WHITE } from "./halftone";
 
-// The foot of the page: the lodestar rising over the horizon at the centre of a great astrolabe, its rings turning
-// at their own rates, meridians fanning out from it, and the sky round it scattered with stars that slowly wheel
-// about it, as the sky does about the pole star, a few joined into constellations.
-const CELL = 4;
+// The foot of the page: the lodestar standing on the horizon at the centre of a great astrolabe, its rings turning at
+// their own rates, meridians fanning out from it, and the sky round it scattered with stars that slowly wheel about it,
+// as the sky does about the pole star, a few joined into constellations. Below the horizon stands the name, a slow
+// light passing along it. The pointer is a lens: it pushes the sky aside, lights the meridian it lies along, and
+// magnifies the name beneath it. All of it is set in the page's halftone (halftone.ts).
+const NAME = "Lodestar";
 const STARS = 420;
+const RINGS = [0.3, 0.48, 0.7, 0.95];
+const DEG = Math.PI / 180;
+const cellFor = (w: number) => (w < 640 ? 3 : w < 1600 ? 4 : 5); // finer on a phone, so the name keeps its letterforms
 
-const hash = (...v: number[]) => { let h = 0; for (const x of v) h = Math.sin(h * 1.7 + x * 12.9898 + 78.233) * 43758.5453; return h - Math.floor(h); };
-const clamp = (x: number) => Math.max(0, Math.min(1, x));
+// the stars' places on the sky, fixed: radius (a share of the sky's), bearing, twinkle rate and phase, brightness
+const starR = Float32Array.from({ length: STARS }, (_, i) => 0.12 + 0.95 * Math.sqrt(hash(i, 1)));
+const starA = Float32Array.from({ length: STARS }, (_, i) => hash(i, 2) * TAU);
+const starF = Float32Array.from({ length: STARS }, (_, i) => 0.6 + hash(i, 3) * 1.8);
+const starP = Float32Array.from({ length: STARS }, (_, i) => hash(i, 4) * 6.3);
+const starB = Float32Array.from({ length: STARS }, (_, i) => 0.12 + hash(i, 5) ** 4 * 0.6);
 
-// "Lodestar" in the page's face, as coverage per cell, filling the band below the horizon (which sits at 0.58 × 0.78)
-function spell(cols: number, rows: number) {
+type Word = { cov: Float32Array; grain: Float32Array; top: number; bottom: number };
+
+/** The name in the page's face as coverage per cell (supersampled, so its edges come out as smaller squares), as wide
+ * as the canvas allows, centred a little high in the band from `from` down to near the canvas's foot. */
+function spell(cols: number, rows: number, from: number): Word {
+  const S = 3, W = cols * S, H = rows * S, family = getComputedStyle(document.body).fontFamily;
   const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true })!;
-  c.width = cols;
-  c.height = rows;
-  const family = getComputedStyle(document.body).fontFamily, top = rows * 0.58 * 0.78 + rows * 0.09, room = rows - top - rows * 0.06;
-  g.font = `600 100px ${family}`;
-  const m = g.measureText("Lodestar"), cap = m.actualBoundingBoxAscent;
-  const px = Math.min((cols * 0.88) / m.width, room / cap) * 100;
-  g.font = `600 ${px}px ${family}`;
-  g.letterSpacing = `${-px * 0.03}px`;
-  g.textAlign = "center";
-  g.textBaseline = "alphabetic";
+  c.width = W;
+  c.height = H;
+  const set = (px: number) => {
+    g.font = `600 ${px}px ${family}`;
+    g.letterSpacing = `${-px * 0.03}px`;
+    return g.measureText(NAME);
+  };
+  const room = rows - from - rows * 0.06, m100 = set(100);
+  const px = Math.min((cols * 0.88) / (m100.actualBoundingBoxLeft + m100.actualBoundingBoxRight), room / m100.actualBoundingBoxAscent) * 100;
+  const m = set(px * S), h = m.actualBoundingBoxAscent / S, base = (from + (room - h) * 0.4 + h) * S;
   g.fillStyle = "#fff";
-  const h = g.measureText("Lodestar").actualBoundingBoxAscent;
-  g.fillText("Lodestar", cols / 2, top + (room - h) * 0.4 + h); // centred in its band, a little high
-  const d = g.getImageData(0, 0, cols, rows).data, out = new Float32Array(cols * rows);
-  for (let i = 0; i < out.length; i++) out[i] = d[i * 4 + 3] / 255;
-  return out;
+  g.fillText(NAME, (W - m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2 + m.actualBoundingBoxLeft, base);
+
+  const d = g.getImageData(0, 0, W, H).data, cov = new Float32Array(cols * rows), grain = new Float32Array(cols * rows);
+  const top = Math.max(0, Math.floor((base - m.actualBoundingBoxAscent) / S)), bottom = Math.min(rows - 1, Math.ceil((base + m.actualBoundingBoxDescent) / S));
+  for (let y = top; y <= bottom; y++)
+    for (let x = 0; x < cols; x++) {
+      let a = 0;
+      for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) a += d[((y * S + j) * W + x * S + i) * 4 + 3];
+      if (!a) continue;
+      cov[y * cols + x] = a / (255 * S * S);
+      grain[y * cols + x] = 0.16 * hash(x, y);
+    }
+  return { cov, grain, top, bottom };
 }
 
 export function startFooter(canvas: HTMLCanvasElement) {
-  let cols = 0, rowsAll = 0, grid = new Float32Array(0), name = new Float32Array(0), ctx!: CanvasRenderingContext2D;
+  let field = new Field(canvas, cellFor(canvas.clientWidth));
+  let word: Word = { cov: new Float32Array(0), grain: new Float32Array(0), top: 0, bottom: 0 };
+  // cx, cy: where the meridians meet on the horizon; R: the sky's radius; star: the rose's, standing at (cx, ry)
+  let cx = 0, cy = 0, R = 0, star = 0, ry = 0, sweepCol = new Float32Array(0), last = 0;
+  const skyX = new Float32Array(STARS), skyY = new Float32Array(STARS);
 
+  const layout = () => {
+    const { cols, rows } = field, sky = rows * 0.58; // the sky's share; the name stands below it
+    cx = cols / 2;
+    cy = Math.round(sky * 0.78);
+    R = Math.max(cols * 0.55, sky);
+    star = Math.min(sky * 0.3, cols * 0.12, 36);
+    ry = Math.round(cy - star * 0.35);
+    // the name's band starts below the rose's lowest point, so the rose is never cut by it
+    word = spell(cols, rows, Math.max(cy + rows * 0.09, ry + star + 2));
+    sweepCol = new Float32Array(cols);
+  };
   const size = () => {
-    const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio || 1;
-    if (!w || !h) return false;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    ctx = canvas.getContext("2d")!;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    cols = Math.ceil(w / CELL);
-    rowsAll = Math.ceil(h / CELL);
-    grid = new Float32Array(cols * rowsAll);
-    name = spell(cols, rowsAll);
+    const c = cellFor(canvas.clientWidth);
+    if (c !== field.cell) field = new Field(canvas, c);
+    if (!field.size()) return false;
+    layout();
     return true;
   };
-
-  const put: Put = (x, y, b) => {
-    x = Math.round(x);
-    y = Math.round(y);
-    if (x < 0 || y < 0 || x >= cols || y >= rowsAll || b <= 0.02) return;
-    const i = y * cols + x;
-    if (b > grid[i]) grid[i] = b;
-  };
+  // the name is set in Geist, which may still be loading at the first fit
+  let alive = true;
+  document.fonts.ready.then(() => alive && field.ready && (layout(), draw(last, 0)));
 
   // the cursor, in cells, eased; on: how present it is
   let mx = 0, my = 0, tmx = 0, tmy = 0, on = 0, here = false;
-  canvas.addEventListener("pointermove", (e) => {
+  const onMove = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
-    tmx = (e.clientX - r.left) / CELL;
-    tmy = (e.clientY - r.top) / CELL;
+    tmx = (e.clientX - r.left) / field.cell;
+    tmy = (e.clientY - r.top) / field.cell;
     if (!here) ((mx = tmx), (my = tmy), (here = true));
-  });
-  canvas.addEventListener("pointerleave", () => (here = false));
+  };
+  const onLeave = () => (here = false);
+  canvas.addEventListener("pointermove", onMove);
+  canvas.addEventListener("pointerleave", onLeave);
 
-  const draw = (t: number) => {
-    grid.fill(0);
-    mx += (tmx - mx) * 0.2;
-    my += (tmy - my) * 0.2;
-    on += ((here ? 1 : 0) - on) * 0.12;
+  const draw = (t: number, dt: number) => {
+    last = t;
+    field.clear();
+    const { cols, rows, put } = field, { cov, grain, top, bottom } = word;
+    const ease = 1 - 0.8 ** (dt * 25);
+    mx += (tmx - mx) * ease;
+    my += (tmy - my) * ease;
+    on += ((here ? 1 : 0) - on) * (1 - 0.88 ** (dt * 25));
+
     // round the cursor, a lens: what is near it is pushed out and lit
-    const L = Math.max(18, rowsAll * 0.24);
+    const L = Math.max(18, rows * 0.24), clear = (star * 1.04) ** 2;
     const near = (x: number, y: number) => (on < 0.01 ? 0 : clamp(1 - Math.hypot(x - mx, y - my) / L) ** 2 * on);
-    const lens: Put = (x, y, b) => {
+    const lens = (x: number, y: number, b: number, tone = INK) => {
       const k = near(x, y);
       if (k > 0) {
         const d = Math.hypot(x - mx, y - my) || 1;
         x += ((x - mx) / d) * k * L * 0.3;
         y += ((y - my) / d) * k * L * 0.3;
       }
-      put(x, y, b * (1 + k * 1.6));
+      if ((x - cx) ** 2 + (y - ry) ** 2 < clear) return; // the sky stands back from the rose, so its facets stay clean
+      b *= 1 + k * 1.6;
+      put(x, y, b, b > 0.75 ? WHITE : tone);
     };
-    const rows = Math.round(rowsAll * 0.58); // the sky's share; the name stands below it
-    const cx = cols / 2, cy = rows * 0.78, R = Math.max(cols * 0.55, rows);
     // things fade toward the page's edges and below the horizon
-    const fall = (x: number, y: number) => clamp(1.25 - Math.hypot((x - cx) / (cols * 0.55), (y - cy) / (rows * 0.95))) * (y > cy ? clamp(1 - (y - cy) / (rows * 0.2)) : 1);
-    const at = (x: number, y: number, b: number) => lens(x, y, b * fall(x, y));
+    const fall = (x: number, y: number) => clamp(1.25 - Math.hypot((x - cx) / (cols * 0.55), (y - cy) / (rows * 0.58 * 0.95))) * (y > cy ? clamp(1 - (y - cy) / (rows * 0.58 * 0.2)) : 1);
+    const at = (x: number, y: number, b: number, tone = INK) => lens(x, y, b * fall(x, y), tone);
+    const ell = (a: number, r: number): [number, number] => [cx + Math.cos(a) * r * 1.4, cy + Math.sin(a) * r * 0.9];
+
+    // the slow light along the name, and a little along the horizon
+    const sx = (((t * 0.08) % 1.6) - 0.3) * cols, sw = cols * 0.1;
+    for (let x = 0; x < cols; x++) sweepCol[x] = Math.exp(-(((x - sx) / sw) ** 2));
 
     // the sky, wheeling slowly about the star
-    const sky: [number, number][] = [];
     const n = Math.min(STARS, Math.round(cols * 1.6)); // sparser on a narrow screen
     for (let i = 0; i < n; i++) {
-      const r = R * (0.12 + 0.95 * Math.sqrt(hash(i, 1))), a = hash(i, 2) * Math.PI * 2 - t * 0.012;
-      const x = cx + Math.cos(a) * r * 1.4, y = cy - Math.abs(Math.sin(a)) * r * 0.9 - 2;
-      sky.push([x, y]);
-      const tw = 0.5 + 0.5 * Math.sin(t * (0.6 + hash(i, 3) * 1.8) + hash(i, 4) * 6.3);
-      at(x, y, (0.12 + hash(i, 5) ** 4 * 0.6) * (0.5 + 0.5 * tw));
+      const r = R * starR[i], a = starA[i] - t * 0.012;
+      const x = (skyX[i] = cx + Math.cos(a) * r * 1.4), y = (skyY[i] = cy - Math.abs(Math.sin(a)) * r * 0.9 - 2);
+      const b = starB[i] * (0.75 + 0.25 * Math.sin(t * starF[i] + starP[i]));
+      at(x, y, b, b > 0.5 ? WHITE : INK);
     }
-    // a few constellations among them
+    // a few constellations among them, joined by dotted lines
     for (let k = 0; k < 7; k++) {
       let p = Math.floor(hash(k, 9) * n);
       for (let s = 0; s < 4; s++) {
         let best = -1, bd = Infinity;
         for (let q = 0; q < n; q += 3) {
-          const d = Math.hypot(sky[q][0] - sky[p][0], sky[q][1] - sky[p][1]);
+          const d = Math.hypot(skyX[q] - skyX[p], skyY[q] - skyY[p]);
           if (q !== p && d > 8 && d < bd) ((bd = d), (best = q));
         }
         if (best < 0 || bd > 34) break;
-        const [x1, y1] = sky[p], [x2, y2] = sky[best];
-        for (let j = 0; j <= bd; j += 2) at(x1 + ((x2 - x1) * j) / bd, y1 + ((y2 - y1) * j) / bd, 0.2);
-        at(x2, y2, 0.75);
+        const x1 = skyX[p], y1 = skyY[p], x2 = skyX[best], y2 = skyY[best];
+        for (let j = 2; j <= bd - 2; j += 2) at(x1 + ((x2 - x1) * j) / bd, y1 + ((y2 - y1) * j) / bd, 0.2);
+        at(x2, y2, 0.75, WHITE);
         p = best;
       }
     }
 
-    // meridians, fanning out from the star across the sky
-    // and the one the cursor lies along lights up
+    // meridians, fanning out from the star across the sky, and the one the cursor lies along lights up
     const toward = Math.atan2((my - cy) / 0.9, (mx - cx) / 1.4), aim = my < cy ? on : 0;
     for (let k = 0; k <= 24; k++) {
-      const a = Math.PI + (k / 24) * Math.PI, major = k % 6 === 0;
-      const lit = aim * Math.exp(-((((a - toward + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) ** 2) / 0.004);
-      for (let r = 20; r < R * 1.3; r += major || lit > 0.1 ? 1.5 : 3) at(cx + Math.cos(a) * r * 1.4, cy + Math.sin(a) * r * 0.9, (major ? 0.24 : 0.12) + lit * 0.5);
+      const a = Math.PI + (k / 24) * Math.PI, major = k % 6 === 0, lit = aim * Math.exp(-(turn(a, toward) ** 2) / 0.004);
+      const b = (major ? 0.24 : 0.12) + lit * 0.55, tone = lit > 0.35 ? WHITE : INK;
+      for (let r = 20; r < R * 1.3; r += major || lit > 0.1 ? 1.5 : 3) at(...ell(a, r), b, tone);
     }
 
-    // the astrolabe's rings, each ticked and turning at its own rate
-    const rings = [0.3, 0.48, 0.7, 0.95];
-    rings.forEach((f, n) => {
-      const r = R * f, spin = t * 0.05 * (n % 2 ? -1 : 1) / (n + 1);
-      for (let deg = 180; deg <= 360; deg += 0.6) {
-        const a = (deg * Math.PI) / 180, x = cx + Math.cos(a) * r * 1.4, y = cy + Math.sin(a) * r * 0.9;
-        at(x, y, 0.3);
-        const tick = ((deg - spin * 57.3) % (n % 2 ? 5 : 10) + 360) % (n % 2 ? 5 : 10);
-        if (tick < 0.6) for (let j = 1; j <= (n % 2 ? 2 : 4); j++) at(cx + Math.cos(a) * (r + j) * 1.4, cy + Math.sin(a) * (r + j) * 0.9, 0.5);
-      }
-      // a bead riding each ring
-      const b = Math.PI + ((t * 0.07 * (n + 1) + n * 0.37) % 1) * Math.PI;
-      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (Math.abs(i) + Math.abs(j) <= 2) at(cx + Math.cos(b) * r * 1.4 + i, cy + Math.sin(b) * r * 0.9 + j, 0.9 - (Math.abs(i) + Math.abs(j)) * 0.2);
+    // the astrolabe's rings, each ticked and turning at its own rate, a bead riding each
+    RINGS.forEach((f, n) => {
+      const r = R * f, odd = n % 2, spin = (t * 0.05 * (odd ? -1 : 1)) / (n + 1), step = 1 / (r * 1.4); // a cell apart
+      for (let a = Math.PI; a <= TAU; a += step) at(...ell(a, r), 0.3);
+      const every = (odd ? 5 : 10) * DEG, len = odd ? 2 : 4;
+      for (let a = Math.PI + ((((spin - Math.PI) % every) + every) % every); a <= TAU; a += every)
+        for (let j = 1; j <= len; j++) at(...ell(a, r + j), 0.5);
+      const bead = Math.PI + ((t * 0.07 * (n + 1) + n * 0.37) % 1) * Math.PI, [bx, by] = ell(bead, r);
+      for (let j = 1; j <= 14 && bead - j * step * 1.2 > Math.PI; j++) at(...ell(bead - j * step * 1.2, r), 0.75 * Math.exp(-j / 5)); // its wake
+      for (let j = -2; j <= 2; j++)
+        for (let i = -2; i <= 2; i++) {
+          const d = Math.abs(i) + Math.abs(j);
+          if (d <= 2) at(bx + i, by + j, 0.95 - d * 0.22, d ? INK : WHITE);
+        }
     });
 
-    // the name, standing in the ground below the horizon, a slow light passing along it
-    for (let y = 0; y < rowsAll; y++)
+    // the horizon, glowing toward the centre, the light catching it as it passes
+    for (let x = 0; x < cols; x++) {
+      const g = Math.exp(-(((x - cx) / (cols * 0.12)) ** 2)), b = 0.3 + 0.35 * g + 0.15 * sweepCol[x];
+      at(x, cy, b, b > 0.55 ? WHITE : INK);
+      if (g > 0.05) (at(x, cy - 1, 0.22 * g), at(x, cy + 1, 0.22 * g));
+    }
+
+    // the name, standing in the ground below the horizon; magnified under the cursor, where each cell reads the name
+    // from nearer the cursor's centre
+    for (let y = 0; y < rows; y++) {
+      const lensed = on > 0.01 && Math.abs(y - my) < L;
+      if (!lensed && (y < top || y > bottom)) continue;
+      const shade = 1 - 0.4 * clamp((y - cy) / (rows - cy));
       for (let x = 0; x < cols; x++) {
-        // magnified under the cursor: each cell reads the name from nearer the cursor's centre
-        const k = near(x, y), sx = Math.round(x - (x - mx) * k * 0.45), sy = Math.round(y - (y - my) * k * 0.45);
-        if (sx < 0 || sy < 0 || sx >= cols || sy >= rowsAll) continue;
-        const a = name[sy * cols + sx] * (1 + k * 1.4);
-        if (a < 0.3) continue;
-        const sweep = Math.exp(-(((x - ((t * 0.08) % 1.6 - 0.3) * cols) / (cols * 0.1)) ** 2));
-        put(x, y, a * (0.34 + 0.16 * hash(x, y) + sweep * 0.5) * (1 - 0.4 * clamp((y - cy) / (rowsAll - cy))));
+        const k = lensed ? near(x, y) : 0;
+        let i = y * cols + x;
+        if (k > 0) {
+          const qx = Math.round(x - (x - mx) * k * 0.45), qy = Math.round(y - (y - my) * k * 0.45);
+          if (qx < 0 || qy < 0 || qx >= cols || qy >= rows) continue;
+          i = qy * cols + qx;
+        }
+        const a = cov[i] * (1 + k * 1.4);
+        if (a < 0.15) continue;
+        const b = a * (0.34 + grain[i] + sweepCol[x] * 0.5) * shade;
+        put(x, y, b, b > 0.72 ? WHITE : INK);
       }
+    }
 
-    // the horizon
-    for (let x = 0; x < cols; x += 1) at(x, cy, 0.3 + 0.25 * Math.exp(-(((x - cx) / (cols * 0.12)) ** 2)));
+    // and the lodestar, whole, on the horizon: its lit facets burn white, a slow pulse running out from its heart
+    const s = roseStamp(star), rx = Math.round(cx), pulse = 0.85 + 0.15 * Math.sin(t * 1.1);
+    for (let i = 0; i < s.n; i++) {
+      const x = rx + s.dx[i], y = ry + s.dy[i];
+      const b = s.b[i] * pulse * (0.8 + 0.2 * Math.sin(s.rad[i] * 14 - t * 3.2)) * (1 + near(x, y) * 0.6);
+      put(x, y, b, s.facet[i] % 2 === 0 && b > 0.72 ? WHITE : INK);
+    }
 
-    // and the lodestar, on it
-    const star = Math.min(rowsAll * 0.58 * 0.3, cols * 0.12, 36), S = star / 15, pulse = 0.85 + 0.15 * Math.sin(t * 1.1);
-    for (let dy = -Math.ceil(star); dy <= star; dy++)
-      for (let dx = -Math.ceil(star); dx <= star; dx++) {
-        const b = compassStar(dx / S, dy / S);
-        if (b >= 0.06) lens(cx + dx, cy - star * 0.35 + dy, b * pulse * (0.8 + 0.2 * Math.sin(Math.hypot(dx, dy) / S * 0.9 - t * 3.2)));
-      }
-
-    ctx.fillStyle = getComputedStyle(canvas).color;
-    drawMarks(ctx, grid, cols, rowsAll, CELL);
+    field.render();
   };
 
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches, t0 = performance.now();
-  let raf = 0, last = 0, seen = false;
-  const tick = (now: number) => {
-    raf = 0;
-    if (!seen || document.hidden) return;
-    raf = requestAnimationFrame(tick);
-    if (now - last < 40) return; // ~25 fps
-    last = now;
-    draw((now - t0) / 1000);
+  // at rest (reduced motion), the light stands under the rose
+  const stop = animate(canvas, { size, draw, still: 10 });
+  return () => {
+    alive = false;
+    stop();
+    canvas.removeEventListener("pointermove", onMove);
+    canvas.removeEventListener("pointerleave", onLeave);
   };
-  const run = () => (still ? draw(4) : raf || (raf = requestAnimationFrame(tick)));
-
-  size();
-  document.fonts.ready.then(() => size() && draw((performance.now() - t0) / 1000));
-  new IntersectionObserver(([e]) => ((seen = e.isIntersecting), seen && run())).observe(canvas);
-  document.addEventListener("visibilitychange", () => !document.hidden && run());
-  let rt: ReturnType<typeof setTimeout> | undefined;
-  addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => size() && draw((performance.now() - t0) / 1000), 150); });
 }

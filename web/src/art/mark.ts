@@ -1,48 +1,64 @@
-// Lodestar's mark: a compass star drawn in the app's ASCII marks. Its north ray breaks out through a dotted ring
-// that holds ticks at the other three points. scripts/make_icon.py draws the same star for the app icon.
-const SPAN = 31; // the star is designed on a 31×31 grid, centre at 15
+// Lodestar's mark: a faceted eight-point compass rose set in halftone. Four long cardinal rays and four short diagonal
+// ones, each split down its spine into a lit facet (large cells) and a shadowed one (small cells), the light wheeling
+// round so the star reads as raised. scripts/make_icon.py draws the same rose for the app icon and favicons.
+export const SPAN = 31; // the rose is designed on a 31×31 grid, centre at 15
+const Q = Math.PI / 2;
+const TIP = 15.5, VALLEY = TIP * 0.26; // the cardinal star: tip radius, and the radius of the valleys between its rays
+const MINOR_TIP = TIP * 0.6, MINOR_VALLEY = TIP * 0.2; // the diagonal star behind it
 
-const ray = (along: number, across: number, len: number, w: number) => (along < 0 || along > len ? 0 : Math.exp(-Math.abs(across) / w) * (1 - along / len) ** 0.8);
+/** The rose's two four-point stars, cardinal then diagonal: the angle of a tip, the tips' radius and the valleys'. */
+export const STARS = [[-Q, TIP, VALLEY], [-Q / 2, MINOR_TIP, MINOR_VALLEY]] as const;
 
-function star(x: number, y: number, up: number, side: number, down: number, diag: number) {
-  const r = Math.hypot(x, y);
-  return Math.max(
-    r < 1.5 ? 1 : 0, 0.55 * Math.exp(-r / 2.4),
-    ray(-y, x, up, 0.55), ray(y, x, down, 0.55), ray(x, y, side, 0.55), ray(-x, y, side, 0.55),
-    ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => 0.72 * ray((a * x + b * y) / Math.SQRT2, (a * x - b * y) / Math.SQRT2, diag, 0.45)));
+/** Is (x, y) inside a four-point star with tips at angle `off` + k·90°? */
+export function inStar(x: number, y: number, off: number, tip: number, valley: number) {
+  const rel = ((Math.atan2(y, x) - off) % Q + Q) % Q, th = Math.min(rel, Q - rel); // 0 on a spine, π/4 in a valley
+  const vx = valley * Math.SQRT1_2 - tip, vy = valley * Math.SQRT1_2; // the edge from the tip to the valley
+  const u = (tip * Math.sin(th)) / (vy * Math.cos(th) - vx * Math.sin(th));
+  return Math.hypot(x, y) <= Math.hypot(tip + vx * u, vy * u);
 }
 
-/** Brightness 0..1 of the mark at (x, y), both in -15..15. */
+/** Brightness of the mark at (x, y), both in -15..15: a cardinal ray's lit facet 1 and its shadow .5, a diagonal ray's
+ * lit facet .7 and its shadow .36, outside 0. Scenes draw it through their own marks; markSVG draws it in halftone. */
 export function compassStar(x: number, y: number) {
-  const r = Math.hypot(x, y);
-  const ring = Math.abs(r - 12.5) < 0.5 && Math.round(Math.atan2(y, x) * 12) % 2 === 0 ? 0.24 : 0;
-  const ticks = Math.abs(r - 12.5) < 1.2 && (Math.abs(y) < 0.6 || (Math.abs(x) < 0.6 && y > 0)) ? 0.85 : 0; // none at north
-  return Math.max(star(x, y, 15.5, 8, 8, 6.5), ring, ticks);
+  const a = Math.atan2(y, x);
+  if (inStar(x, y, -Q, TIP, VALLEY)) return Math.sin(a - (Math.round((a + Q) / Q) * Q - Q)) > -1e-9 ? 1 : 0.5;
+  if (inStar(x, y, -Q / 2, MINOR_TIP, MINOR_VALLEY)) return Math.sin(a - (Math.round((a + Q / 2) / Q) * Q - Q / 2)) > -1e-9 ? 0.7 : 0.36;
+  return 0;
 }
 
-/** The mark as an inline SVG string, px wide, on an n×n grid (fewer cells at small sizes keep it legible). */
-export function markSVG(px: number, n = SPAN, color = "currentColor") {
-  const S = px / n, k = SPAN / n;
+/** Each facet's halftone cell, keyed by its brightness from compassStar: the square's side and its opacity. */
+export const CELL: Record<number, [number, number]> = { 1: [0.74, 1], 0.7: [0.5, 0.8], 0.5: [0.3, 0.75], 0.36: [0.2, 0.55] };
+
+/** How much a cell thins at radius r from the centre: 1 there, .45 out at a cardinal tip. */
+export const taper = (r: number) => 0.45 + 0.55 * Math.sqrt(Math.max(0, 1 - r / TIP));
+
+/** The halftone cell at (x, y) in -15..15: its square's side as a fraction of the cell (thinning toward the tips), and
+ * its opacity; null outside the rose. `weight` scales the cells (see markWeight). */
+export function roseCell(x: number, y: number, weight = 1): [number, number] | null {
+  const b = compassStar(x, y);
+  if (!b) return null;
+  const [side, opacity] = CELL[b];
+  return [Math.min(1, side * weight * taper(Math.hypot(x, y))), opacity];
+}
+
+/** Cells grow at small sizes so the facets read as solid, bright planes beside a wordmark rather than a grey haze. */
+export const markWeight = (px: number) => (px < 48 ? 1.3 : 1);
+
+/** Cells across the mark at px: a fine 39 at icon sizes, where the cells blend into shaded facets; 31 when large. */
+export const markGrid = (px: number) => (px >= 100 ? 31 : 39);
+
+/** The mark as an inline SVG string, px wide, on an n×n grid. */
+export function markSVG(px: number, n = markGrid(px), color = "currentColor") {
+  const S = px / n, k = SPAN / n, f = (v: number) => +v.toFixed(2);
   let out = "";
 
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
-      let b = 0; // a coarse cell takes the brightest point it covers
-      for (let v = 0; v < 3; v++)
-        for (let u = 0; u < 3; u++) b = Math.max(b, compassStar((i + (u + 0.5) / 3) * k - SPAN / 2, (j + (v + 0.5) / 3) * k - SPAN / 2));
-      if ((b = Math.min(1, b)) < 0.07) continue;
-
-      const cx = (i + 0.5) * S, cy = (j + 0.5) * S, a = S * 0.42, w = Math.max(0.8, S * 0.2);
-      if (b < 0.3) {
-        const s = S * (0.18 + 0.5 * b);
-        out += `<rect x="${cx - s / 2}" y="${cy - s / 2}" width="${s}" height="${s}" stroke="none"/>`;
-      } else if (b < 0.55) out += `<path d="M${cx - a} ${cy}h${2 * a}M${cx} ${cy - a}v${2 * a}" stroke-width="${w}" opacity=".8"/>`;
-      else if (b < 0.8) out += `<path d="M${cx - a * 0.75} ${cy - a * 0.75}l${a * 1.5} ${a * 1.5}M${cx - a * 0.75} ${cy + a * 0.75}l${a * 1.5} ${-a * 1.5}" stroke-width="${w * 1.15}"/>`;
-      else {
-        const s = S * 0.84;
-        out += `<rect x="${cx - s / 2}" y="${cy - s / 2}" width="${s}" height="${s}" stroke="none"/>`;
-      }
+      const c = roseCell((i + 0.5) * k - SPAN / 2, (j + 0.5) * k - SPAN / 2, markWeight(px));
+      if (!c) continue;
+      const w = S * c[0];
+      out += `<rect x="${f((i + 0.5) * S - w / 2)}" y="${f((j + 0.5) * S - w / 2)}" width="${f(w)}" height="${f(w)}"${c[1] < 1 ? ` opacity="${c[1]}"` : ""}/>`;
     }
 
-  return `<svg width="${px}" height="${px}" viewBox="0 0 ${px} ${px}" fill="${color}" stroke="${color}" aria-hidden="true">${out}</svg>`;
+  return `<svg width="${px}" height="${px}" viewBox="0 0 ${px} ${px}" fill="${color}" aria-hidden="true">${out}</svg>`;
 }
